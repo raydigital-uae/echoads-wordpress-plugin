@@ -115,3 +115,14 @@ jobs:
         env:
           VERSION: ${{ needs.release-please.outputs.version }}
         run: scripts/upload-player.sh "$VERSION" build/standalone
+
+  # Publishes the new release to the WordPress.org plugin directory.
+  deploy-wordpress-org:
+    needs: [release-please, build-release]
+    if: ${{ needs.release-please.outputs.release_created }}
+    uses: ./.github/workflows/wporg-deploy.yml
+    with:
+      tag: ${{ needs.release-please.outputs.tag_name }}
+    secrets:
+      SVN_USERNAME: ${{ secrets.SVN_USERNAME }}
+      SVN_PASSWORD: ${{ secrets.SVN_PASSWORD }}
