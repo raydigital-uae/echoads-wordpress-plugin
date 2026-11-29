@@ -1,0 +1,55 @@
+name: Update WordPress.org assets
+
+# Uploads the directory page's icon, banner and screenshots from .wordpress-org/ to the
+# plugin's SVN assets/ folder, without a new release. (Releases also upload them, through
+# wporg-deploy.yml.) Uses the same SVN_USERNAME and SVN_PASSWORD secrets.
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - '.wordpress-org/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wporg-deploy
+  cancel-in-progress: false
+
+jobs:
+  assets:
+    runs-on: ubuntu-latest
+    env:
+      SVN_URL: https://plugins.svn.wordpress.org/echoads-audio-player/
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Subversion
+        run: command -v svn || (sudo apt-get update -q && sudo apt-get install -y -q subversion)
+
+      - name: Sync .wordpress-org to SVN assets
+        env:
+          SVN_USERNAME: ${{ secrets.SVN_USERNAME }}
+          SVN_PASSWORD: ${{ secrets.SVN_PASSWORD }}
+        run: |
+          SVN_DIR="$RUNNER_TEMP/svn"
+          svn checkout --depth empty "$SVN_URL" "$SVN_DIR"
+          svn update --set-depth infinity "$SVN_DIR/assets"
+          rsync -rc --delete .wordpress-org/ "$SVN_DIR/assets/"
+          cd "$SVN_DIR"
+          svn add --force assets > /dev/null
+          svn status assets | awk '/^!/ {print $2}' | xargs -r svn delete
+          # WordPress.org shows images only when their MIME type is set.
+          for ext in png:image/png jpg:image/jpeg jpeg:image/jpeg gif:image/gif svg:image/svg+xml; do
+            find assets -name "*.${ext%%:*}" -exec svn propset svn:mime-type "${ext#*:}" {} + > /dev/null 2>&1 || true
+          done
+          svn status assets
+          if [ -z "$(svn status assets)" ]; then
+            echo "Assets are already up to date."
+            exit 0
+          fi
+          svn commit assets -m "Update directory assets from GitHub" \
+            --no-auth-cache --non-interactive --username "$SVN_USERNAME" --password "$SVN_PASSWORD"
