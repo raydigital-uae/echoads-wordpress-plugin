@@ -1,0 +1,84 @@
+name: Deploy to WordPress.org
+
+# Publishes a GitHub release's plugin zip to the WordPress.org plugin directory (SVN trunk
+# and tags/<version>). Runs after each release from release-please.yml, or by hand for an
+# existing release (Actions > Deploy to WordPress.org > Run workflow).
+#
+# Needs two repository secrets: SVN_USERNAME (the WordPress.org username that owns the
+# plugin, "echoads") and SVN_PASSWORD (set under that profile's Account & Security >
+# SVN password; it is not the WordPress.org login password).
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag to publish, for example v1.9.4
+        required: true
+        type: string
+    secrets:
+      SVN_USERNAME:
+        required: true
+      SVN_PASSWORD:
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish, for example v1.9.4
+        required: true
+        type: string
+      dry-run:
+        description: Prepare everything but don't commit to SVN
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wporg-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Download release zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          VERSION="${TAG#v}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern "echoads-audio-player-${VERSION}.zip" --dir "$RUNNER_TEMP"
+          unzip -q "$RUNNER_TEMP/echoads-audio-player-${VERSION}.zip" -d "$RUNNER_TEMP/release"
+
+      - name: Check the zip matches the tag
+        run: |
+          DIR="$RUNNER_TEMP/release/echoads-audio-player"
+          grep -q "^ \* Version: *${VERSION}$" "$DIR/echoads-posts-plugin.php" \
+            || { echo "Plugin header Version is not ${VERSION}" >&2; exit 1; }
+          grep -q "^Stable tag: ${VERSION}$" "$DIR/readme.txt" \
+            || { echo "readme.txt Stable tag is not ${VERSION}" >&2; exit 1; }
+
+      - name: Install Subversion
+        run: command -v svn || (sudo apt-get update -q && sudo apt-get install -y -q subversion)
+
+      - name: Deploy to WordPress.org SVN
+        # 10up/action-wordpress-plugin-deploy 2.3.0
+        uses: 10up/action-wordpress-plugin-deploy@54bd289b8525fd23a5c365ec369185f2966529c2
+        with:
+          dry-run: ${{ inputs.dry-run == true }}
+        env:
+          SVN_USERNAME: ${{ secrets.SVN_USERNAME }}
+          SVN_PASSWORD: ${{ secrets.SVN_PASSWORD }}
+          SLUG: echoads-audio-player
+          VERSION: ${{ env.VERSION }}
+          BUILD_DIR: ${{ runner.temp }}/release/echoads-audio-player
+          # Icons, banners and screenshots for the directory page go in .wordpress-org/ (optional).
+          ASSETS_DIR: .wordpress-org
